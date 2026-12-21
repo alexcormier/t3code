@@ -1,4 +1,5 @@
 import { useEnvironmentSymbol } from "../../state/environmentSymbol.ts";
+import { addCustomEditorLine, CUSTOM_EDITOR_EXAMPLE } from "@t3tools/client-runtime/custom-editors";
 import {
   T3_TOOLS_TITLE,
   alwaysAllowedCount,
@@ -44,7 +45,7 @@ import { GroupedRow, GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { prompt } from "../../ui/uikit.ts";
+import { prompt, showAlert } from "../../ui/uikit.ts";
 import { ChoiceRow, Note, SETTINGS_SECTION_GAP, SettingsPage, ToggleRow } from "./controls.tsx";
 import {
   type SettingsTarget,
@@ -572,6 +573,7 @@ export function ServerSettingsScreen() {
     displayTargets.some((entry) => entry.settings[key] !== reference.settings[key]);
   const managed = (...keys: ReadonlyArray<keyof ServerSettings>) =>
     managedSettingReason(displayTargets, keys, m);
+  const customEditors = uniform("customEditors") ?? [];
   const disabledFor = (key: keyof ServerSettings) =>
     !canWrite ||
     pending ||
@@ -730,6 +732,53 @@ export function ServerSettingsScreen() {
                     ),
                   ),
                 )}
+              </GroupedSection>
+            )}
+            {!projectSelected && targets.length === 1 && (
+              <GroupedSection title={m(msg("Custom editors"))}>
+                {customEditors.map((editor) => (
+                  <GroupedRow
+                    key={editor.name}
+                    icon="trash"
+                    title={editor.name}
+                    subtitle={[editor.template, editor.fileTemplate].filter(Boolean).join(" ")}
+                    disabled={disabledFor("customEditors")}
+                    onPress={() =>
+                      write({ customEditors: customEditors.filter((item) => item !== editor) })
+                    }
+                  />
+                ))}
+                <GroupedRow
+                  icon="plus"
+                  title={m(msg("Add"))}
+                  subtitle={managed("customEditors") ?? ""}
+                  disabled={disabledFor("customEditors")}
+                  onPress={async () => {
+                    const line = await prompt({
+                      title: m(msg("Custom editors")),
+                      message: m(
+                        msg(
+                          "Enter a name, folder URL and optional file URL separated by spaces. Only use trusted URLs.",
+                        ),
+                      ),
+                      initialValue: "",
+                      placeholder: CUSTOM_EDITOR_EXAMPLE,
+                      confirmText: m(msg("Add")),
+                    });
+                    if (!line) return;
+                    const next = addCustomEditorLine(customEditors, line);
+                    if (next) write({ customEditors: next });
+                    else
+                      await showAlert(
+                        m(msg("Custom editors")),
+                        m(
+                          msg(
+                            "Use a unique name and URLs with {root} for folders and {filePath} for files.",
+                          ),
+                        ),
+                      );
+                  }}
+                />
               </GroupedSection>
             )}
             <GroupedSection title={m(msg("Preview browser"))}>

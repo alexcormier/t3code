@@ -446,6 +446,38 @@ export const showContextMenu = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const openCustomEditor = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.OPEN_CUSTOM_EDITOR_CHANNEL,
+  payload: Schema.String,
+  result: Schema.Boolean,
+  handler: Effect.fn("desktop.ipc.window.openCustomEditor")(function* (rawUrl) {
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    const owner = yield* (yield* ElectronWindow.ElectronWindow).focusedMainOrFirst;
+    if (Option.isNone(owner)) return false;
+    return yield* ElectronShell.openCustomEditor(rawUrl, (url) =>
+      dialog
+        .showMessageBox(
+          {
+            type: "question",
+            buttons: [
+              m(msg({ context: "button, opens a link in another app" })`Open`),
+              m(msg("Cancel")),
+            ],
+            defaultId: 1,
+            cancelId: 1,
+            message: m(msg`Open this ${{ protocol: url.protocol.slice(0, -1) }} link?`),
+            detail: url.href,
+          },
+          owner.value,
+        )
+        .pipe(
+          Effect.map(({ response }) => response === 0),
+          Effect.orElseSucceed(() => false),
+        ),
+    );
+  }),
+});
+
 export const openExternal = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.OPEN_EXTERNAL_CHANNEL,
   payload: Schema.String,

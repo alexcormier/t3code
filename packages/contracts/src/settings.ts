@@ -1,3 +1,4 @@
+import { isExternalAppProtocol } from "./editor.ts";
 import { ReadAloudPreference } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -1540,6 +1541,51 @@ export function codexMcpToolApprovalKey(approval: CodexMcpToolApproval): string 
   return JSON.stringify([approval.projectId, approval.instanceId, approval.server, approval.tool]);
 }
 
+export function isCustomEditorTemplate(template: string, target: "folder" | "file"): boolean {
+  if (/[\s\\\p{Cc}]/u.test(template)) return false;
+  const scheme = /^[a-z][a-z0-9+.-]*:/i.exec(template)?.[0];
+  if (!scheme) return false;
+  const rest = template.slice(scheme.length);
+  if (/^\/\/[^/?#]*[{}@]/.test(rest)) return false;
+  const required = target === "file" ? "{filePath}" : "{root}";
+  if (!template.includes(required)) return false;
+  const remaining =
+    target === "file"
+      ? template.replace("{root}", "_").replace("{line}", "_").replace("{column}", "_")
+      : template;
+  if (/[{}]/.test(remaining.replace(required, ""))) return false;
+  try {
+    const url = new URL(template);
+    if (url.username || url.password) return false;
+    if (url.protocol === "https:" || url.protocol === "http:") return /^\/\/[^/?#]/.test(rest);
+    return isExternalAppProtocol(url.protocol);
+  } catch {
+    return false;
+  }
+}
+
+const customEditorTemplate = (target: "folder" | "file") =>
+  Schema.String.check(
+    Schema.isMaxLength(2048),
+    Schema.makeFilter((template) => isCustomEditorTemplate(template, target)),
+  );
+
+export const CustomEditors = Schema.Array(
+  Schema.Struct({
+    name: TrimmedNonEmptyString.check(
+      Schema.isMaxLength(64),
+      Schema.isPattern(/^[^\p{Cc}\p{Cf}]+$/u),
+    ),
+    template: customEditorTemplate("folder"),
+    fileTemplate: Schema.optionalKey(customEditorTemplate("file")),
+  }),
+).check(
+  Schema.isMaxLength(16),
+  Schema.makeFilter(
+    (editors) => new Set(editors.map(({ name }) => name.toLowerCase())).size === editors.length,
+  ),
+);
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1655,6 +1701,7 @@ export const ServerSettings = Schema.Struct({
   idleCompaction: Schema.optionalKey(IdleCompactionMode),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  customEditors: CustomEditors.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   snoozePresets: SnoozePresetSettings.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_SNOOZE_PRESETS)),
   ),
@@ -2453,6 +2500,7 @@ export const ServerSettingsPatch = Schema.Struct({
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.optionalKey(Schema.Boolean),
+  customEditors: Schema.optionalKey(CustomEditors),
   snoozePresets: Schema.optionalKey(SnoozePresetSettings),
   hiddenThreadTags: Schema.optionalKey(Schema.Array(Schema.String)),
   hideTaggedThreads: Schema.optionalKey(Schema.Boolean),

@@ -1,5 +1,5 @@
 import type { EditorId } from "@t3tools/contracts/editor";
-import { FolderClosedIcon } from "lucide-react";
+import { FolderClosedIcon, SquareArrowOutUpRightIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
@@ -30,6 +30,8 @@ import {
   RustRoverIcon,
   WebStormIcon,
 } from "./JetBrainsIcons";
+
+export const customEditorIcon = { Icon: SquareArrowOutUpRightIcon, kind: "brand" } as const;
 
 export interface EditorIconOption {
   readonly Icon: Icon;

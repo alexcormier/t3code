@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
+  isExternalAppProtocol,
   REMOTE_CAPABLE_EDITOR_IDS,
   type EditorId,
   type RemoteOpenTarget,
@@ -184,6 +185,16 @@ const remoteCapableEditorsAtom = Atom.make((get): ReadonlyArray<EditorId> => {
 
 export function useRemoteCapableEditors(): ReadonlyArray<EditorId> {
   return useAtomValue(remoteCapableEditorsAtom);
+}
+
+export function openCustomEditorUrl(view: Window, url: string) {
+  const appLink = isExternalAppProtocol(new URL(url).protocol);
+  if (view.desktopBridge) {
+    if (appLink && view.desktopBridge.openCustomEditor) {
+      void view.desktopBridge.openCustomEditor(url).catch(() => false);
+    } else void openRemoteEditorUrl(url);
+  } else if (appLink) view.location.assign(url);
+  else view.open(url, "_blank", "noopener,noreferrer");
 }
 
 /** Resolves false when the desktop refuses the URL, including unsupported editor schemes. */

@@ -3,16 +3,21 @@ import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import { editorIconOptions } from "./components/editorIcons";
+import { customEditorIcon, editorIconOptions } from "./components/editorIcons";
+
+type MenuEditor = EditorId | "custom-editor";
 
 const ICON_PIXELS = 32;
 const SVG_NS = "http://www.w3.org/2000/svg";
-const NO_ICONS: ReadonlyMap<EditorId, string> = new Map();
+const NO_ICONS: ReadonlyMap<MenuEditor, string> = new Map();
 
 // Logos are styled by Tailwind and the theme, so render them in the document and inline the
 // computed paint before rasterizing; native menus only accept bitmaps.
-async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
-  const option = editorIconOptions(navigator.platform).find(({ value }) => value === editor);
+async function rasterizeEditorIcon(editor: MenuEditor): Promise<string | null> {
+  const option =
+    editor === "custom-editor"
+      ? customEditorIcon
+      : editorIconOptions(navigator.platform).find(({ value }) => value === editor);
   if (option === undefined) return null;
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
@@ -65,7 +70,7 @@ async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
 }
 
 const MAX_CACHED_ICON_SETS = 8;
-const iconCache = new Map<string, ReadonlyMap<EditorId, string>>();
+const iconCache = new Map<string, ReadonlyMap<MenuEditor, string>>();
 const listeners = new Set<() => void>();
 let observedInk: string | undefined;
 let rootObserver: MutationObserver | undefined;
@@ -117,7 +122,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-function cacheIcons(key: string, icons: ReadonlyMap<EditorId, string>) {
+function cacheIcons(key: string, icons: ReadonlyMap<MenuEditor, string>) {
   iconCache.delete(key);
   iconCache.set(key, icons);
   for (const oldest of iconCache.keys()) {
@@ -127,7 +132,7 @@ function cacheIcons(key: string, icons: ReadonlyMap<EditorId, string>) {
   return icons;
 }
 
-function getIcons(editorsKey: string): ReadonlyMap<EditorId, string> {
+function getIcons(editorsKey: string): ReadonlyMap<MenuEditor, string> {
   if (editorsKey === "") return NO_ICONS;
   const ink = observedInk ?? readInk();
   const key = `${ink}|${editorsKey}`;
@@ -136,8 +141,8 @@ function getIcons(editorsKey: string): ReadonlyMap<EditorId, string> {
   cacheIcons(key, NO_ICONS);
   // Render outside the reading component's render pass.
   void Promise.resolve().then(async () => {
-    const icons = new Map<EditorId, string>();
-    for (const editor of editorsKey.split(",") as EditorId[]) {
+    const icons = new Map<MenuEditor, string>();
+    for (const editor of editorsKey.split(",") as MenuEditor[]) {
       // A theme switch mid-render would mix inks; the new key renders its own set.
       if (readInk() !== ink) break;
       const icon = await rasterizeEditorIcon(editor);
@@ -155,8 +160,8 @@ function getIcons(editorsKey: string): ReadonlyMap<EditorId, string> {
 
 /** PNG data URLs of editor logos for context menus; empty until rendered. */
 export function useEditorMenuIcons(
-  editors: ReadonlyArray<EditorId>,
-): ReadonlyMap<EditorId, string> {
+  editors: ReadonlyArray<MenuEditor>,
+): ReadonlyMap<MenuEditor, string> {
   const editorsKey = editors.join(",");
   return useSyncExternalStore(
     subscribe,

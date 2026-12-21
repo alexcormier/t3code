@@ -1,5 +1,7 @@
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
+import * as Dialog from "../../components/ui/Dialog";
+import { addCustomEditorLine, CUSTOM_EDITOR_EXAMPLE } from "@t3tools/client-runtime/custom-editors";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
@@ -303,6 +305,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  const customEditors = uniform("customEditors") ?? [];
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -426,6 +429,48 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       value={uniform("promptSuggestionsEnabled")}
                       disabled={disabledFor("promptSuggestionsEnabled")}
                       onValueChange={(value) => write({ promptSuggestionsEnabled: value })}
+                    />
+                  </SettingsSection>
+                )}
+                {!projectSelected && targets.length === 1 && (
+                  <SettingsSection title={m(msg("Custom editors"))}>
+                    {customEditors.map((editor) => (
+                      <SettingsRow
+                        key={editor.name}
+                        icon="trash"
+                        label={editor.name}
+                        value={[editor.template, editor.fileTemplate].filter(Boolean).join(" ")}
+                        disabled={disabledFor("customEditors")}
+                        onPress={() =>
+                          write({
+                            customEditors: customEditors.filter((item) => item !== editor),
+                          })
+                        }
+                      />
+                    ))}
+                    <SettingsRow
+                      icon="plus"
+                      label={m(msg("Add"))}
+                      value={managed("customEditors") ?? ""}
+                      disabled={disabledFor("customEditors")}
+                      onPress={() =>
+                        Dialog.prompt({
+                          title: gt`Custom editors`,
+                          message: gt`Enter a name, folder URL and optional file URL separated by spaces. Only use trusted URLs.`,
+                          initialValue: "",
+                          placeholder: CUSTOM_EDITOR_EXAMPLE,
+                          confirmText: gt`Add`,
+                          onConfirm: (line) => {
+                            const next = addCustomEditorLine(customEditors, line);
+                            if (next) write({ customEditors: next });
+                            else
+                              Dialog.alert(
+                                gt`Custom editors`,
+                                gt`Use a unique name and URLs with {root} for folders and {filePath} for files.`,
+                              );
+                          },
+                        })
+                      }
                     />
                   </SettingsSection>
                 )}

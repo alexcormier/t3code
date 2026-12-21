@@ -93,6 +93,27 @@ Key constraints:
 - Lock `providerInstances.<id>` as a whole, or pin per-driver fields under [`limits.providers.instances`](#providers).
 - A locked object also locks the fields you leave out, at their defaults. This includes fields a later version adds.
 
+### Custom editors
+
+To offer a [custom editor](remote-access.md#open-files-and-folders-in-a-custom-editor) on this environment, add the following entry under `settings`.
+
+```json
+{
+  "customEditors": {
+    "value": [
+      {
+        "name": "Code",
+        "template": "https://code.example.com/?folder={root}",
+        "fileTemplate": "https://example.com/open?folder={root}&file={filePath}"
+      }
+    ],
+    "locked": false
+  }
+}
+```
+
+The optional `fileTemplate` enables **Open with** for files. The default list is empty. Set `locked` to `true` to enforce the whole list, or lock an empty list to disable custom editors. Use up to 16 unique names (64 characters each) and URLs of up to 2048 characters each without embedded credentials. Templates support HTTP(S) and custom URI schemes handled by apps on the client device. Project settings cannot override the list.
+
 ## Limits
 
 ```json

@@ -1,3 +1,4 @@
+import { addCustomEditor } from "@t3tools/client-runtime/custom-editors";
 import { scopedIdleCompaction } from "@t3tools/client-runtime/provider-advanced";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -128,6 +129,7 @@ import {
   SettingsPageContainer,
   SettingsRow,
   SettingsSection,
+  useSettingsControlLock,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
@@ -2132,6 +2134,103 @@ function ScopedCompactIdleThreadsRow() {
   );
 }
 
+function CustomEditorsSetting() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const { targets } = useSettingsScope();
+  const editors = useScopedSettings((settings) => settings.customEditors);
+  const update = useUpdateScopedSettings();
+  const { writable, reason } = useSettingsControlLock({
+    serverScoped: true,
+    settingKeys: ["customEditors"],
+  });
+  const [name, setName] = useState("");
+  const [template, setTemplate] = useState("");
+  const [fileTemplate, setFileTemplate] = useState("");
+  const next = addCustomEditor(editors, name, template, fileTemplate);
+  return (
+    <SettingsRow
+      {...searchableSetting("custom-editors")}
+      serverScoped
+      settingKeys={["customEditors"]}
+      description={
+        reason ??
+        (targets.length !== 1
+          ? gt`Select one environment.`
+          : gt`Only add trusted URLs. Opening a file or folder sends its path to the editor.`)
+      }
+    >
+      {targets.length === 1 && (
+        <fieldset disabled={!writable} className="grid gap-2">
+          {editors.map((editor) => (
+            <div className="flex items-center gap-2" key={editor.name}>
+              <div className="min-w-0 flex-1">
+                <div>{editor.name}</div>
+                <div className="text-xs break-all text-muted-foreground">{editor.template}</div>
+                {editor.fileTemplate && (
+                  <div className="text-xs break-all text-muted-foreground">
+                    {editor.fileTemplate}
+                  </div>
+                )}
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => update({ customEditors: editors.filter((item) => item !== editor) })}
+              >{gt`Remove`}</Button>
+            </div>
+          ))}
+          <form
+            className="grid gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (!writable || !next) return;
+              update({ customEditors: next });
+              setName("");
+              setTemplate("");
+              setFileTemplate("");
+            }}
+          >
+            <div>
+              <Input
+                aria-label={gt`Name`}
+                placeholder={gt`Name`}
+                value={name}
+                onChange={(event) => setName(event.target.value)}
+              />
+            </div>
+            <div className="grid min-w-48 flex-1 gap-2">
+              <label className="grid gap-1 text-xs">
+                {gt`Folder URL`}
+                <Input
+                  placeholder="https://example.com/folder/{root}"
+                  value={template}
+                  onChange={(event) => setTemplate(event.target.value)}
+                />
+              </label>
+              <label className="grid gap-1 text-xs">
+                {gt`File URL (optional)`}
+                <Input
+                  placeholder="https://example.com/open?folder={root}&file={filePath}"
+                  value={fileTemplate}
+                  onChange={(event) => setFileTemplate(event.target.value)}
+                />
+              </label>
+            </div>
+            <Button type="submit" size="sm" disabled={!next}>{gt`Add`}</Button>
+          </form>
+          {name && template && !next && (
+            <p
+              role="alert"
+              className="text-sm text-destructive"
+            >{gt`Use a unique name and URLs with {root} for folders and {filePath} for files.`}</p>
+          )}
+        </fieldset>
+      )}
+    </SettingsRow>
+  );
+}
+
 export function ThreadsSettingsPanel() {
   const setting = useSearchableSetting();
   const messages = useMessages();
@@ -2258,6 +2357,12 @@ export function ThreadsSettingsPanel() {
       </SettingsSection>
 
       <ProjectDefaultsSettings category="general" />
+
+      {!isProjectScope && (
+        <SettingsSection id="editors" title={gt`Editors`}>
+          <CustomEditorsSetting key={target?.environmentId} />
+        </SettingsSection>
+      )}
 
       {!isProjectScope ? (
         <SettingsSection id="snooze" title={gt`Snooze`}>

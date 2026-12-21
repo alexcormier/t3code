@@ -2,7 +2,10 @@ import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { buildRemoteOpenUrl, EDITORS, type EditorId } from "@t3tools/contracts/editor";
 import type { ContextMenuItem, ContextMenuSource } from "@t3tools/contracts/ipc";
+import type { CustomEditors } from "@t3tools/contracts/settings";
 
+import { customEditorUrl } from "@t3tools/client-runtime/custom-editors";
+import { useOwnerWindow } from "./lib/ownerWindow";
 import { contextMenuSourceOf } from "./contextMenuSource";
 import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
@@ -10,15 +13,17 @@ import {
   revealInFileExplorerLabelForOs,
 } from "~/components/preview/fileExplorerLabel";
 import { useFileCopy } from "./components/files/useFileCopy";
+import { customEditorLabel } from "./editorLabels";
 import { useEditorMenuIcons } from "./editorMenuIcons";
 import { readLocalApi } from "./localApi";
 import {
+  openCustomEditorUrl,
   openRemoteEditorUrl,
   useRemoteCapableEditors,
   useRemoteOpenResolution,
 } from "./remoteOpen";
 import { serverEnvironment } from "./state/server";
-import { useEnvironmentScope } from "./state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "./state/session";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
 import { toastManager } from "./components/ui/toast";
@@ -32,13 +37,15 @@ export type FileContextMenuAction =
   | "open"
   /** Submenu parent; never the activated id. */
   | "open-with"
-  | `editor:${EditorId}`;
+  | `editor:${EditorId}`
+  | `editor:custom:${number}`;
 
 export interface FileContextMenuTarget {
   readonly environmentId: EnvironmentId | null;
   /** Repo- or workspace-relative file path, as shown in diffs. */
   readonly filePath: string;
   readonly workspaceRoot: string | undefined;
+  readonly editorFolder?: string | undefined;
   readonly repositoryRoot?: string | undefined;
   readonly isDirectory?: boolean;
 }
@@ -69,7 +76,9 @@ export interface FileContextMenuCapabilities {
 function buildFileContextMenuItems(input: {
   readonly hasAbsolutePath: boolean;
   readonly capabilities: FileContextMenuCapabilities;
-  readonly editorIcons: ReadonlyMap<EditorId, string>;
+  readonly isDirectory: boolean;
+  readonly customEditors: typeof CustomEditors.Type;
+  readonly editorIcons: ReturnType<typeof useEditorMenuIcons>;
   readonly resolve: MessageResolver;
 }): readonly ContextMenuItem<FileContextMenuAction>[] {
   if (!input.hasAbsolutePath) return [];
@@ -89,18 +98,33 @@ function buildFileContextMenuItems(input: {
     });
   }
   const editorIds = input.capabilities.editorIds.filter((id) => id !== "file-manager");
-  if (editorIds.length > 0) {
+  const customIcon = input.editorIcons.get("custom-editor");
+  const customItems = input.customEditors.flatMap((editor, index) => {
+    const template = input.isDirectory ? editor.template : editor.fileTemplate;
+    if (!template) return [];
+    return [
+      {
+        id: `editor:custom:${index}` as const,
+        label: customEditorLabel(editor.name, template),
+        ...(customIcon === undefined ? {} : { iconImage: customIcon }),
+      },
+    ];
+  });
+  if (editorIds.length > 0 || customItems.length > 0) {
     items.push({
       id: "open-with",
       label: input.resolve(msg("Open with")),
-      children: editorIds.map((editorId) => {
-        const iconImage = input.editorIcons.get(editorId);
-        return {
-          id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
-          ...(iconImage === undefined ? {} : { iconImage }),
-        };
-      }),
+      children: [
+        ...editorIds.map((editorId) => {
+          const iconImage = input.editorIcons.get(editorId);
+          return {
+            id: `editor:${editorId}` as FileContextMenuAction,
+            label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+            ...(iconImage === undefined ? {} : { iconImage }),
+          };
+        }),
+        ...customItems,
+      ],
     });
   }
   return items;
@@ -108,6 +132,7 @@ function buildFileContextMenuItems(input: {
 
 export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const view = useOwnerWindow();
   const configAtom = serverEnvironment.configValueAtom(environmentId);
   const resolve = useMessages();
 
@@ -116,6 +141,8 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const mode = environmentId !== null && remoteOpen.isResolved ? remoteOpen.state.mode : null;
   // Shell actions run on the server host, which is the viewer's machine only in local-exec.
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const configured = useAtomValue(configAtom, (config) => config?.settings?.customEditors);
+  const customEditors = environmentId && canOperateHost ? (configured ?? []) : [];
   const isLocalExec = mode === "local-exec" && canOperateHost;
   const remoteHost = remoteOpen.state.mode === "remote-links" ? remoteOpen.state.host : null;
 
@@ -140,7 +167,9 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     canOpenDefault: isLocalExec && availableEditors.includes("file-manager"),
     editorIds: availableEditors,
   };
-  const editorIcons = useEditorMenuIcons(availableEditors);
+  const editorIcons = useEditorMenuIcons(
+    customEditors.length ? ["custom-editor", ...availableEditors] : availableEditors,
+  );
 
   const editorFailureTitle = (editor: EditorId) =>
     resolve(msg`Could not open in ${{ editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor }}`);
@@ -153,6 +182,21 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   ): Promise<void> => {
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     if (absolutePath === null || environmentId === null) return;
+
+    if (action.startsWith("editor:custom:")) {
+      const editor = customEditors[Number(action.slice("editor:custom:".length))];
+      if (!editor || target.environmentId !== environmentId) return;
+      const template = target.isDirectory ? editor.template : editor.fileTemplate;
+      if (!template) return;
+      const url = customEditorUrl(
+        template,
+        target.isDirectory ? absolutePath : (target.editorFolder ?? target.workspaceRoot),
+        readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+        target.isDirectory ? undefined : absolutePath,
+      );
+      if (url) openCustomEditorUrl(view, url);
+      return;
+    }
 
     const reveal = action === "reveal-in-folder";
     const editor =
@@ -196,18 +240,23 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
     });
   };
 
+  const buildItems = (target: FileContextMenuTarget) =>
+    buildFileContextMenuItems({
+      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
+      capabilities,
+      isDirectory: target.isDirectory === true,
+      customEditors: target.environmentId === environmentId ? customEditors : [],
+      editorIcons,
+      resolve,
+    });
+
   const show = async (
     target: FileContextMenuTarget,
     position?: { x: number; y: number },
     source?: ContextMenuSource,
   ): Promise<void> => {
     const api = readLocalApi();
-    const items = buildFileContextMenuItems({
-      hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-      capabilities,
-      editorIcons,
-      resolve,
-    });
+    const items = buildItems(target);
     const absolutePath = resolveFileContextMenuAbsolutePath(target);
     const canCopy = copyFile !== null && absolutePath !== null && target.isDirectory !== true;
     const menu = [
@@ -225,13 +274,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   };
 
   return {
-    buildItems: (target: FileContextMenuTarget) =>
-      buildFileContextMenuItems({
-        hasAbsolutePath: resolveFileContextMenuAbsolutePath(target) !== null,
-        capabilities,
-        editorIcons,
-        resolve,
-      }),
+    buildItems,
     capabilities,
     activate,
     show,

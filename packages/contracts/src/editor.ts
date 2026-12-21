@@ -198,6 +198,22 @@ export const isLocalEditorFileUrl = (url: URL): boolean =>
   url.password.length === 0 &&
   url.pathname.length > 1;
 
+const NEVER_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
+  "about:",
+  "blob:",
+  "chrome:",
+  "data:",
+  "devtools:",
+  "file:",
+  "filesystem:",
+  "http:",
+  "https:",
+  "javascript:",
+  "view-source:",
+]);
+
+export const isExternalAppProtocol = (protocol: string) => !NEVER_EXTERNAL_PROTOCOLS.has(protocol);
+
 export const buildRemoteOpenUrl = (input: {
   readonly editor: EditorId;
   readonly host: string;

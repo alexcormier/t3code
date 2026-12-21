@@ -403,3 +403,60 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+it("validates folder and file placeholders after a fixed editor destination", () => {
+  const folder = "https://example.com/?folder={root}";
+  const patch = (template: string, fileTemplate?: string) => ({
+    customEditors: [{ name: "Code", template, ...(fileTemplate && { fileTemplate }) }],
+  });
+  expect(decodeServerSettings({}).customEditors).toEqual([]);
+  for (const settings of [
+    patch("vscode://file/{root}", "vscode://file/{filePath}:{line}:{column}"),
+    patch("my-app+dev://project/{root}", "my-app+dev://open?path={filePath}"),
+    patch("notes:open?folder={root}", "notes:open?path={filePath}"),
+    patch("editor:///{root}", "editor:///{filePath}"),
+    patch("obsidian://open?path={root}", "obsidian://open?path={filePath}"),
+    patch("http://localhost:8080/open/{root}"),
+    patch(folder, "https://example.com/open/{filePath}"),
+    patch(folder, "https://example.com/open/{filePath}#L{line}"),
+    patch(folder, "https://example.com/?file={filePath}:{line}:{column}&root={root}"),
+    patch(folder, "https://example.com/?root={root}&file={filePath}"),
+  ]) {
+    expect(decodeServerSettingsPatch(settings)).toEqual(settings);
+  }
+  for (const template of [
+    "javascript:alert({root})",
+    "javascript://open/{root}",
+    "data://open/{root}",
+    "my-app://{root}/open",
+    "my-app://user@open/{root}",
+    "https:///{root}",
+    "file://host/{root}",
+    "//example.org/{root}",
+    "https://{root}.example.org/",
+    "https://good.org@evil.org/{root}",
+    "https://example.org/",
+    "https://example.org/{path}",
+    "https://example.org/{root}/{filePath}",
+    "https://example.org/{root}?q={root}",
+    "https://example.org/{root}#L{line}",
+    "https://example.org\\@evil.org/{root}",
+    "https://example.org:bad/{root}",
+  ]) {
+    expect(() => decodeServerSettingsPatch(patch(template))).toThrow();
+  }
+  for (const fileTemplate of [
+    "https://{root}.example.org/{filePath}",
+    "https://{line}.example.org/{filePath}",
+    "https://example.org/{filePath}:{line}:{line}",
+    "https://example.org/{filePath}:{column}:{column}",
+    "https://{filePath}.example.org/",
+    "https://example.org/{root}/{root}/{filePath}",
+    "https://example.org/{filePath}/{filePath}",
+    "https://example.org/{root}",
+    "https://example.org/{folder}/{path}",
+    "https://example.org/{folder}/{filePath}",
+  ]) {
+    expect(() => decodeServerSettingsPatch(patch(folder, fileTemplate))).toThrow();
+  }
+});

@@ -17,6 +17,10 @@
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },
     "branchNamingMode": { "value": "static", "locked": true },
+    "customEditors": {
+      "value": [{ "name": "Code", "template": "https://code.example.com/?folder={root}" }],
+      "locked": true
+    },
     "cloudSpeechCredentials": {
       "value": { "openai": "", "xai": "", "openrouter": "", "elevenlabs": "" },
       "locked": true

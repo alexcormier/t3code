@@ -4,6 +4,7 @@ import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
 
+import { useCustomEditors } from "./useCustomEditors";
 import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import { isOpenFavoriteEditorShortcut } from "../../keybindings";
@@ -63,12 +64,17 @@ export function useOpenFavoriteEditorShortcut({
   const [preferredEditor] = usePreferredEditor(
     remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
   );
+  const custom = useCustomEditors(
+    environmentId,
+    openInCwd,
+    remote.mode !== "remote-unavailable" && !!preferredEditor,
+  );
   // Each chat opens its own checkout, so it hears the chord in the window that shows it only.
   const view = useOwnerWindow();
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes a window keydown listener for the open-in-editor shortcut while enabled
   useEffect(() => {
-    if (!enabled || remote.mode === "remote-unavailable") return;
+    if (!enabled || (!custom.preferred && remote.mode === "remote-unavailable")) return;
     const handler = (event: globalThis.KeyboardEvent) => {
       if (
         event.repeat ||
@@ -76,7 +82,13 @@ export function useOpenFavoriteEditorShortcut({
         !isOpenFavoriteEditorShortcut(event, keybindings)
       )
         return;
-      if (!openInCwd || !preferredEditor) return;
+      if (!openInCwd) return;
+      if (custom.preferred) {
+        event.preventDefault();
+        custom.open(custom.preferred.template);
+        return;
+      }
+      if (!preferredEditor) return;
 
       event.preventDefault();
       const label = editorLabelForPlatform(preferredEditor, navigator.platform, m);
@@ -107,6 +119,7 @@ export function useOpenFavoriteEditorShortcut({
     return () => view.removeEventListener("keydown", handler);
   }, [
     m,
+    custom,
     view,
     enabled,
     environmentId,

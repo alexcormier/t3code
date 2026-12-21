@@ -24,6 +24,8 @@ import * as ManagedPolicy from "./ManagedPolicy.ts";
 import { disallowedDriverReason, providerHostEnvironment } from "./managedProviders.ts";
 import { listManageableSettings } from "./managedSettings.ts";
 
+const decodePolicySettings = Schema.decodeUnknownSync(ServerSettings);
+
 const layerPolicy = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, FetchHttpClient.layer);
 
 it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
@@ -41,6 +43,39 @@ it.layer(layerPolicy)("ManagedPolicy.load", (it) => {
     Effect.gen(function* () {
       const policy = yield* loadFrom(undefined);
       assert.isUndefined(policy.summary);
+    }),
+  );
+
+  it.effect("defaults and locks custom editors as one environment setting", () =>
+    Effect.gen(function* () {
+      const value = [
+        {
+          name: "Code",
+          template: "https://code.example.com/?folder={root}",
+          fileTemplate: "https://example.com/open?folder={root}&file={filePath}",
+        },
+      ];
+      for (const locked of [false, true]) {
+        const policy = yield* loadFrom(
+          JSON.stringify({
+            schemaVersion: 1,
+            organization: "Example",
+            settings: { customEditors: { value, locked } },
+          }),
+        );
+        const effective = policy.settings.applyLocks(
+          decodePolicySettings(policy.settings.withDefaults({})),
+        );
+        assert.deepEqual(effective.customEditors, value);
+        assert.equal(
+          policy.settings.vetWrite(effective, DEFAULT_SERVER_SETTINGS, { customEditors: [] })._tag,
+          locked ? "Locked" : "Allowed",
+        );
+        const overridden = decodePolicySettings(
+          policy.settings.withDefaults({ customEditors: [] }),
+        );
+        assert.deepEqual(policy.settings.applyLocks(overridden).customEditors, locked ? value : []);
+      }
     }),
   );
 

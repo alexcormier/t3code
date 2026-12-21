@@ -1,6 +1,8 @@
 import { DEFAULT_THEMES, preloadHighlighter } from "@pierre/diffs";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { ProjectReadFileError, type ProjectReadFileResult } from "@t3tools/contracts/project";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
+import * as Atom from "effect/reactivity/Atom";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StrictMode, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -60,7 +62,7 @@ vi.mock(import("~/state/server"), async (original) => {
 });
 vi.mock(import("~/remoteOpen"), async (original) => ({
   ...(await original()),
-  useRemoteOpenState: () => ({ mode: "local-exec" }) as never,
+  useRemoteOpenState: vi.fn(() => ({ mode: "local-exec" as const })),
   useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }) as never,
 }));
 vi.mock(import("~/hooks/useTheme"), async (original) => ({
@@ -221,11 +223,17 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { buildFileReviewComment } from "~/reviewCommentContext";
 import { shouldTypeToFocusComposer } from "~/components/chat/composerFocusRedirect";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { serverEnvironment } from "~/state/server";
+import { useRemoteOpenState } from "~/remoteOpen";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
 function setup() {
-  const keys = ["t3code.fileExplorerOpen", "t3code.renderMarkdown"];
+  const keys = [
+    "t3code.fileExplorerOpen",
+    "t3code.renderMarkdown",
+    `t3code:file-editor:${environmentId}`,
+  ];
   const previous = keys.map((key) => localStorage.getItem(key));
   localStorage.setItem(keys[0]!, "false");
   localStorage.setItem(keys[1]!, "true");
@@ -313,12 +321,12 @@ function deepActiveElement() {
 }
 
 describe("source file focus", () => {
-  it("hands panel focus to the file's editor, which owns mod+f", async () => {
-    using _settings = setup();
+  async function focusSource(contents: string) {
+    await using stack = new AsyncDisposableStack();
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);
-    using _style = { [Symbol.dispose]: () => style.remove() };
+    stack.defer(() => style.remove());
     await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
     const panel = () => (
       <div {...workspaceAreaProps("panel", 1, "Workspace panel")}>
@@ -327,18 +335,56 @@ describe("source file focus", () => {
     );
     const editorHasFocus = () => expect(deepActiveElement()?.matches("[data-content]")).toBe(true);
 
-    await using screen = await render(panel());
+    const screen = stack.use(await render(panel()));
     const focus = createWorkspaceFocusController(document);
-    using _focus = { [Symbol.dispose]: focus.dispose };
+    stack.defer(focus.dispose);
     expect(focus.focus("panel")).toBe(true);
     state.file = {
       relativePath: "server.ts",
-      contents: "const server = 1;\n",
-      byteLength: 18,
+      contents,
+      byteLength: contents.length,
       truncated: false,
     };
     await screen.rerender(panel());
     await vi.waitFor(editorHasFocus);
+    const resources = stack.move();
+    return { screen, focus, editorHasFocus, [Symbol.asyncDispose]: () => resources.disposeAsync() };
+  }
+
+  it("keeps the caret position when the custom editor button dismisses the selection", async () => {
+    using _settings = setup();
+    using open = vi.spyOn(window, "open").mockReturnValue(null);
+    const settings = Atom.make({
+      ...DEFAULT_SERVER_SETTINGS,
+      customEditors: [
+        {
+          name: "Code",
+          template: "https://ide.example/{root}",
+          fileTemplate: "https://ide.example/?f={filePath}:{line}:{column}",
+        },
+      ],
+    });
+    using _server = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settings);
+    const remote = vi.mocked(useRemoteOpenState);
+    await remote.withImplementation(
+      () => ({ mode: "remote-unavailable" }),
+      async () => {
+        await using panel = await focusSource("const a = 1;\nconst b = 2;\n");
+        await userEvent.keyboard("{ArrowDown}{Home}{ArrowRight}{ArrowRight}");
+        await panel.screen.getByRole("button", { name: "Open file in preferred editor" }).click();
+        expect(open).toHaveBeenCalledWith(
+          "https://ide.example/?f=%2Fworkspace%2Fserver.ts:2:3",
+          "_blank",
+          "noopener,noreferrer",
+        );
+      },
+    );
+  });
+
+  it("hands panel focus to the file's editor, which owns mod+f", async () => {
+    using _settings = setup();
+    await using panel = await focusSource("const server = 1;\n");
+    const { focus, editorHasFocus } = panel;
     await userEvent.keyboard("x");
     await vi.waitFor(() => expect(deepActiveElement()?.textContent).toContain("xconst server"));
 

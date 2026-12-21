@@ -46,6 +46,7 @@ import {
   type EditorChangeEvent,
   type EditorFactory,
   type EditorOptions,
+  type EditorSelection,
 } from "@pierre/diffs/edit";
 import { EditProvider, File, Virtualizer } from "@pierre/diffs/react";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
@@ -1058,6 +1059,7 @@ interface EditableFileSurfaceProps {
   onPostRender: FilePostRender;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   onEditorChange: (editor: FileEditor | null) => void;
+  onDismissSelection: (selection: EditorSelection) => void;
 }
 
 interface FileSelectionOverride {
@@ -1078,6 +1080,7 @@ function EditableFileSurface({
   onPostRender,
   onPendingChange,
   onEditorChange,
+  onDismissSelection,
 }: EditableFileSurfaceProps) {
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const view = useOwnerWindow();
@@ -1332,15 +1335,15 @@ function EditableFileSurface({
         event.composedPath().includes(toolbarElementRef.current),
       onDismiss: () => {
         setSelectedRange(null);
-        if (
-          toolbarElementRef.current !== null ||
-          hasNonCollapsedEditorSelection(editorRef.current?.getViewState().selections)
-        ) {
+        const selections = editorRef.current?.getViewState().selections;
+        const primary = selections?.at(-1);
+        if (primary) onDismissSelection(primary);
+        if (toolbarElementRef.current !== null || hasNonCollapsedEditorSelection(selections)) {
           setSelectionDismissRevision((value) => value + 1);
         }
       },
     });
-  }, [hasOpenCommentForm, setSelectedRange]);
+  }, [hasOpenCommentForm, onDismissSelection, setSelectedRange]);
   const resolveEditorSelection = (): ResolvedFileSelection | null => {
     const editor = editorRef.current;
     if (!editor || !scrollContainer) return null;
@@ -1517,6 +1520,7 @@ function RenderedMarkdownSurface({
   | "wordWrap"
   | "onPostRender"
   | "onEditorChange"
+  | "onDismissSelection"
 > & {
   threadRef: ScopedThreadRef;
   readOnly: boolean;
@@ -1825,6 +1829,20 @@ function FilePreviewPanelContent({
   const isCopied = hasCopied && copiedPath === previewPath;
   const contentFocusRef = useRef<HTMLDivElement>(null);
   const fileEditorRef = useRef<FileEditor | null>(null);
+  // Toolbar pointerdown dismisses the editor selection before the open action fires.
+  const dismissedSelection = useRef<{ selection: EditorSelection; requestId: number } | null>(null);
+  const rememberSelection = useStableCallback((selection: EditorSelection) => {
+    dismissedSelection.current = { selection, requestId: revealRequestId };
+  });
+  const getFilePosition = useStableCallback(() => {
+    const last = dismissedSelection.current;
+    const selection =
+      fileEditorRef.current?.getViewState().selections?.at(-1) ??
+      (last?.requestId === revealRequestId ? last.selection : undefined);
+    if (!selection) return { line: revealLine ?? 1, column: 1 };
+    const caret = selection.direction === -1 ? selection.start : selection.end;
+    return { line: caret.line + 1, column: caret.character + 1 };
+  });
   const focusEditorFromContent = () => {
     const editor = fileEditorRef.current;
     const content = contentFocusRef.current;
@@ -1839,6 +1857,7 @@ function FilePreviewPanelContent({
     );
   };
   const handleEditorChange = (editor: FileEditor | null) => {
+    dismissedSelection.current = null;
     fileEditorRef.current = editor;
     focusEditorFromContent();
   };
@@ -2053,6 +2072,8 @@ function FilePreviewPanelContent({
               enableShortcut={openInShortcutEnabled}
               openInCwd={absolutePath}
               openInCwdIsFile={file.isFile}
+              getFilePosition={getFilePosition}
+              workspaceRoot={cwd}
               compact
               fileManagerAction={fileManagerAction}
             />
@@ -2464,6 +2485,7 @@ function FilePreviewPanelContent({
                   onPostRender={fileLineReveal("virtualizer")}
                   onPendingChange={handlePendingChange}
                   onEditorChange={handleEditorChangeStable}
+                  onDismissSelection={rememberSelection}
                 />
               </DiffWorkerPoolProvider>
             )

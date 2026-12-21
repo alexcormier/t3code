@@ -1107,6 +1107,13 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "custom-editors",
+    title: msg("Custom editors"),
+    to: "/settings/threads",
+    scope: "environment",
+    searchTerms: ["code-server", "Open in", "Open with", "URL", "URI", "VS Code", "Obsidian"],
+  },
+  {
     id: "add-project-starts-in",
     title: msg("Add project starts in"),
     to: "/settings/threads",

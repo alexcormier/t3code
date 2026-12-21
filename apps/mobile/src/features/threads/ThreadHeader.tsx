@@ -1,7 +1,9 @@
+import { isExternalAppProtocol } from "@t3tools/contracts/editor";
+import { customEditorDestination, customEditorUrl } from "@t3tools/client-runtime/custom-editors";
 import { useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { useState } from "react";
-import { View } from "react-native";
+import { Linking, View } from "react-native";
 import { atomCommandFailureMessage } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -136,6 +138,34 @@ export function ThreadHeader(props: {
       disabled: !props.gitControls.canOpenFiles,
       separateBackground: false,
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
+    });
+  }
+  for (const editor of serverConfig?.settings.customEditors ?? []) {
+    if (!props.cwd || !canOperate) break;
+    actions.push({
+      accessibilityLabel: gt`Open in ${{ editor: editor.name }}`,
+      icon: "arrow.up.right",
+      subtitle: customEditorDestination(editor.template),
+      overflowOnly: true,
+      onPress: async () => {
+        const url = customEditorUrl(
+          editor.template,
+          props.cwd ?? null,
+          readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+        );
+        if (!url) return;
+        if (isExternalAppProtocol(new URL(url).protocol)) {
+          Dialog.confirm({
+            title: gt`Open in ${{ editor: editor.name }}`,
+            message: url,
+            confirmText: gt`Open link`,
+            onConfirm: () => {
+              if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+                void Linking.openURL(url);
+            },
+          });
+        } else await Linking.openURL(url);
+      },
     });
   }
   if (props.cwd && serverConfig?.availableEditors.includes("devin")) {

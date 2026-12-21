@@ -1,3 +1,4 @@
+import { customEditorDestination } from "@t3tools/client-runtime/custom-editors";
 import { EDITORS, type EditorId } from "@t3tools/contracts/editor";
 
 import { getLocalFileManagerName } from "~/lib/utils";
@@ -6,6 +7,10 @@ import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "./i18n/messages";
 
 const editorLabels = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
+
+export function customEditorLabel(name: string, template: string) {
+  return `${name} · ${customEditorDestination(template)}`;
+}
 
 export function editorLabelForPlatform(
   editorId: EditorId,

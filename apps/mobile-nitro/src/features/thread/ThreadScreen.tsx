@@ -1,3 +1,6 @@
+import { isExternalAppProtocol } from "@t3tools/contracts/editor";
+import { customEditorDestination, customEditorUrl } from "@t3tools/client-runtime/custom-editors";
+import { t3Platform } from "../../platform/native.ts";
 import { resolveThreadRequest } from "@t3tools/client-runtime/state/thread-status";
 import { hasPendingMergeBack } from "@t3tools/client-runtime/state/thread-workflows";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -703,6 +706,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     if (canUseInspectorColumn) toggleInspectorMode("agents");
     else navigation.push("ThreadAgents", threadRef);
   }, [canUseInspectorColumn, navigation, threadRef, toggleInspectorMode]);
+  const customEditors = useAtomValue(
+    serverEnvironment.settingsValueAtom(environmentId),
+    (settings) => settings?.customEditors,
+  );
   const hasDevin = useAtomValue(
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.availableEditors.includes("devin") === true,
@@ -794,6 +801,33 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   // apps/mobile reaches these from its command palette and the thread row; Nitro has no palette.
   const threadMenuItems = [
     ...activityMenuItems,
+    ...(canOperate && editorCwd
+      ? (customEditors ?? []).map((editor) => ({
+          id: "custom-editor-" + editor.name,
+          title: m(msg`Open in ${{ editor: editor.name }}`),
+          icon: "arrow.up.right",
+          subtitle: customEditorDestination(editor.template),
+          onPress: async () => {
+            const url = customEditorUrl(
+              editor.template,
+              editorCwd,
+              readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+            );
+            if (!url) return;
+            if (
+              isExternalAppProtocol(new URL(url).protocol) &&
+              !(await confirm({
+                title: m(msg`Open in ${{ editor: editor.name }}`),
+                message: url,
+                confirmText: m(msg("Open link")),
+              }))
+            )
+              return;
+            if (readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+              void t3Platform().openURL(url);
+          },
+        }))
+      : []),
     ...(hasDevin && editorCwd !== null
       ? [
           {

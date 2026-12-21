@@ -1,8 +1,10 @@
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { EditorId } from "@t3tools/contracts/editor";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -80,6 +82,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
+import { serverEnvironment } from "../../state/server";
 import type { FileManagerAction } from "./OpenInPicker.logic";
 import {
   registerOpenFavoriteEditorCommand,
@@ -110,10 +113,16 @@ async function setup() {
   const _openFavorite = { [Symbol.dispose]: registerOpenFavoriteEditorCommand() };
   stack.use(_openFavorite);
   const screen = stack.use(await renderUi(null));
+  let position = { line: 12, column: 3 };
   async function renderPicker(
     availableEditors: readonly EditorId[] = editors,
     panel = false,
-    { openInCwd = "/work/project", fileManagerAction = "open" as FileManagerAction } = {},
+    {
+      openInCwd = "/work/project",
+      fileManagerAction = "open" as FileManagerAction,
+      file = false,
+      workspaceRoot = "/work/project",
+    } = {},
   ) {
     await act(async () => {
       for (const listener of state.listeners) listener();
@@ -124,6 +133,9 @@ async function setup() {
           availableEditors={availableEditors}
           openInCwd={openInCwd}
           fileManagerAction={fileManagerAction}
+          openInCwdIsFile={file}
+          workspaceRoot={workspaceRoot}
+          getFilePosition={() => position}
           displayMode={panel ? "panel" : "toolbar"}
           compact={!panel}
         />
@@ -172,6 +184,9 @@ async function setup() {
   return {
     screen,
     renderPicker,
+    moveCaret: (line: number, column: number) => {
+      position = { line, column };
+    },
     byLabel,
     primaryButton,
     menuItems,
@@ -183,6 +198,75 @@ async function setup() {
 }
 
 describe("host editor access", () => {
+  it("opens only the selected environment's folder without SSH or a CLI and rechecks the grant", async () => {
+    await using fixture = await setup();
+    state.remote = { mode: "remote-unavailable" };
+    state.allowed.add(selected);
+    const settings = Atom.make({
+      ...DEFAULT_SERVER_SETTINGS,
+      customEditors: [{ name: "Code", template: "https://code.example.com/?folder={root}" }],
+    });
+    using _settings = vi
+      .spyOn(serverEnvironment, "settingsValueAtom")
+      .mockImplementation((id) => (id === selected ? settings : Atom.make(null)));
+    using open = vi.spyOn(window, "open").mockReturnValue(null);
+    const path = "/work/雪 ?#&+%=/a";
+    await fixture.renderPicker([], false, { openInCwd: path });
+    await fixture.pressOpenFavorite();
+    expect(open).toHaveBeenCalledWith(
+      "https://code.example.com/?folder=%2Fwork%2F%E9%9B%AA%20%3F%23%26%2B%25%3D%2Fa",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    state.allowed.delete(selected);
+    state.allowed.add(primary);
+    await fixture.click(fixture.primaryButton());
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(state.run).not.toHaveBeenCalled();
+    state.allowed.add(selected);
+    await fixture.renderPicker([], false, { fileManagerAction: "reveal" });
+    expect(fixture.primaryButton().disabled).toBe(true);
+  });
+
+  it("remembers the chosen custom editor for the folder shortcut without replacing native file actions", async () => {
+    await using fixture = await setup();
+    state.allowed.add(selected);
+    const settings = Atom.make({
+      ...DEFAULT_SERVER_SETTINGS,
+      customEditors: [
+        { name: "First", template: "https://first.example/?folder={root}" },
+        { name: "Second", template: "https://second.example/open/{root}" },
+      ],
+    });
+    using _settings = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settings);
+    using open = vi.spyOn(window, "open").mockReturnValue(null);
+    await fixture.renderPicker();
+    await fixture.click(fixture.byLabel("Choose editor"));
+    const second = fixture.menuItems().find((item) => item.textContent?.includes("Second"));
+    expect(second).toBeDefined();
+    await fixture.click(second!);
+    expect(open).toHaveBeenCalledWith(
+      "https://second.example/open/%2Fwork%2Fproject",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    const Fallback = fixture.FavoriteEditorFallback;
+    await act(async () => fixture.screen.rerender(<Fallback openInCwd="C:\work\a+b" />));
+    await fixture.pressOpenFavorite();
+    expect(open).toHaveBeenLastCalledWith(
+      "https://second.example/open/C%3A%5Cwork%5Ca%2Bb",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    await fixture.renderPicker(editors, false, {
+      openInCwd: "/work/file",
+      fileManagerAction: "reveal",
+    });
+    await fixture.click(fixture.primaryButton());
+    expect(state.run).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
   it("uses the selected grant for both the button and a retained shortcut", async () => {
     await using fixture = await setup();
     const { renderPicker, byLabel, primaryButton, click, pressOpenFavorite } = fixture;
@@ -205,6 +289,63 @@ describe("host editor access", () => {
 });
 
 describe("previewed file targets", () => {
+  it("uses the selected file template for the button and shortcut independently of folders", async () => {
+    await using fixture = await setup();
+    const { renderPicker, click, byLabel, menuItems, primaryButton, pressOpenFavorite } = fixture;
+    state.allowed.add(selected);
+    const settings = Atom.make({
+      ...DEFAULT_SERVER_SETTINGS,
+      customEditors: [
+        { name: "Folders", template: "https://first.example/{root}" },
+        {
+          name: "Files",
+          template: "https://second.example/{root}",
+          fileTemplate: "https://edit.example/?root={root}&file={filePath}:{line}:{column}",
+        },
+      ],
+    });
+    using _settings = vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(settings);
+    using open = vi.spyOn(window, "open").mockReturnValue(null);
+    const file = {
+      file: true,
+      openInCwd: "/work/project/a #1.ts",
+      fileManagerAction: "reveal" as const,
+    };
+    await renderPicker(editors, false, file);
+    await click(byLabel("Choose editor"));
+    expect(menuItems().some((item) => item.textContent?.includes("Folders"))).toBe(false);
+    await click(menuItems().find((item) => item.textContent?.includes("Files"))!);
+    expect(open).toHaveBeenCalledWith(
+      "https://edit.example/?root=%2Fwork%2Fproject&file=%2Fwork%2Fproject%2Fa%20%231.ts:12:3",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    await renderPicker();
+    await click(primaryButton());
+    expect(state.run).toHaveBeenCalledTimes(1);
+    await renderPicker(editors, false, { ...file, openInCwd: "/work/project/b.ts" });
+    await click(primaryButton());
+    fixture.moveCaret(42, 7);
+    await pressOpenFavorite();
+    expect(open).toHaveBeenCalledTimes(3);
+    expect(open).toHaveBeenLastCalledWith(
+      "https://edit.example/?root=%2Fwork%2Fproject&file=%2Fwork%2Fproject%2Fb.ts:42:7",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    await click(byLabel("Choose editor"));
+    await click(menuItems().find((item) => item.textContent?.includes("VS Code"))!);
+    await click(primaryButton());
+    expect(state.run).toHaveBeenCalledTimes(2);
+    state.remote = { mode: "remote-unavailable" };
+    await renderPicker([], false, file);
+    await click(primaryButton());
+    expect(open).toHaveBeenCalledTimes(4);
+    state.allowed.delete(selected);
+    await pressOpenFavorite();
+    expect(open).toHaveBeenCalledTimes(4);
+  });
+
   it("opens a file whose name ends in a number as an exact path", async () => {
     await using fixture = await setup();
     const {

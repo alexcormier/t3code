@@ -2082,6 +2082,7 @@ export default function DiffPanel({
                             environmentId: activeThread?.environmentId ?? null,
                             filePath: repositoryFile.path,
                             workspaceRoot: repositoryFile.cwd,
+                            editorFolder: activeCwd,
                           },
                       event,
                     );

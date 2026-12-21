@@ -24,6 +24,28 @@ describe("ElectronShell", () => {
     writeTextMock.mockReset();
   });
 
+  it.effect("confirms custom editor protocols separately from ordinary external links", () =>
+    Effect.gen(function* () {
+      const url = "my-ide://open?path=%2Fwork";
+      const confirm = vi.fn(() => Effect.succeed(true));
+      openExternalMock.mockResolvedValue(undefined);
+      assert.equal(yield* ElectronShell.make.openExternal(url), false);
+      for (const blocked of [
+        "file:///tmp/test",
+        "javascript:alert(1)",
+        "data:text/html,x",
+        "invalid",
+      ]) {
+        assert.equal(yield* ElectronShell.openCustomEditor(blocked, confirm), false);
+      }
+      assert.equal(confirm.mock.calls.length, 0);
+      assert.equal(yield* ElectronShell.openCustomEditor(url, () => Effect.succeed(false)), false);
+      assert.equal(openExternalMock.mock.calls.length, 0);
+      assert.equal(yield* ElectronShell.openCustomEditor(url, confirm), true);
+      assert.deepEqual(openExternalMock.mock.calls, [[url]]);
+    }),
+  );
+
   it.effect("opens remote SSH editor URLs", () =>
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);

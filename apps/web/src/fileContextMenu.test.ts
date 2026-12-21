@@ -5,7 +5,11 @@ import { useFileContextMenu } from "./fileContextMenu";
 import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
+  openTab: vi.fn(),
+  assign: vi.fn(),
+  allowed: true,
   config: {
+    settings: { customEditors: [] as { name: string; template: string; fileTemplate?: string }[] },
     availableEditors: ["cursor", "file-manager"],
     shellRevealInFileManager: true,
     shellRevealInFileManagerKind: "files",
@@ -26,10 +30,17 @@ vi.mock("gt-react", async (importOriginal) => {
 });
 vi.mock(import("./state/session"), async (original) => ({
   ...(await original()),
-  useEnvironmentScope: () => true,
+  useEnvironmentScope: () => state.allowed,
+  readEnvironmentScope: () => state.allowed,
 }));
 vi.mock("./components/files/useFileCopy", () => ({ useFileCopy: () => null }));
-vi.mock("./editorMenuIcons", () => ({ useEditorMenuIcons: () => new Map() }));
+vi.mock("./lib/ownerWindow", () => ({
+  useOwnerWindow: () => ({ open: state.openTab, location: { assign: state.assign } }),
+}));
+vi.mock("./editorMenuIcons", () => ({
+  useEditorMenuIcons: (editors: readonly string[]) =>
+    new Map(editors.includes("custom-editor") ? [["custom-editor", "custom.png"]] : []),
+}));
 vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInEditor }));
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
@@ -111,5 +122,75 @@ describe("useFileContextMenu", () => {
         },
       ],
     ]);
+  });
+
+  it("keeps path separators for editor file links and escapes Obsidian query values", async () => {
+    state.config.settings.customEditors = [
+      {
+        name: "Code",
+        template: "vscode://file/{root}",
+        fileTemplate: "vscode://file/{filePath}:{line}:{column}",
+      },
+      {
+        name: "Notes",
+        template: "obsidian://open?path={root}",
+        fileTemplate: "obsidian://open?path={filePath}",
+      },
+    ];
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+    const target = { ...BASE_TARGET, workspaceRoot: "/work & notes", filePath: "a #1.md" };
+    await menu.activate("editor:custom:0", target);
+    await menu.activate("editor:custom:1", target);
+    expect(state.assign.mock.calls).toEqual([
+      ["vscode://file/work%20%26%20notes/a%20%231.md:1:1"],
+      ["obsidian://open?path=%2Fwork%20%26%20notes%2Fa%20%231.md"],
+    ]);
+    state.config.settings.customEditors = [];
+  });
+
+  it("uses only explicit file templates without SSH and rechecks access", async () => {
+    state.remoteOpen = { state: { mode: "remote-unavailable" }, isResolved: true };
+    state.config.settings.customEditors = [
+      { name: "Folders", template: "https://example.com/folder/{root}" },
+      {
+        name: "Code",
+        template: "https://example.com/?folder={root}",
+        fileTemplate:
+          "https://files.example.com/open?document={filePath}&root={root}&mode=edit&pos={line}:{column}",
+      },
+    ];
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+    const target = {
+      ...BASE_TARGET,
+      workspaceRoot: "/worktrees/feat & fix",
+      filePath: "src/a #1%.ts",
+    };
+    expect(menu.buildItems(target)).toEqual([
+      {
+        id: "open-with",
+        label: "Open with",
+        children: [
+          { id: "editor:custom:1", label: "Code · files.example.com", iconImage: "custom.png" },
+        ],
+      },
+    ]);
+    expect(menu.buildItems({ ...target, isDirectory: true })[0]?.children).toContainEqual({
+      id: "editor:custom:1",
+      label: "Code · example.com",
+      iconImage: "custom.png",
+    });
+    await menu.activate("editor:custom:1", target);
+    expect(state.openTab).toHaveBeenCalledWith(
+      "https://files.example.com/open?document=%2Fworktrees%2Ffeat%20%26%20fix%2Fsrc%2Fa%20%231%25.ts&root=%2Fworktrees%2Ffeat%20%26%20fix&mode=edit&pos=1:1",
+      "_blank",
+      "noopener,noreferrer",
+    );
+    await menu.activate("editor:custom:0", target);
+    state.allowed = false;
+    await menu.activate("editor:custom:1", target);
+    expect(state.openTab).toHaveBeenCalledTimes(1);
+    expect(useFileContextMenu(target.environmentId).buildItems(target)).toEqual([]);
+    state.allowed = true;
+    state.config.settings.customEditors = [];
   });
 });

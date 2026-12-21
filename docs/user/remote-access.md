@@ -70,6 +70,30 @@ On web and desktop with 2+ connected machines, enable **Settings → Environment
 
 T3 Code learns which machines stay online. A machine that is online less than 22 hours on most days, such as a laptop, counts as often offline after two days of use. While another machine is connected or connecting, mobile loads without waiting for it and does not report it as failing to connect. Load balancing picks it only when no other machine can take the thread, also while it is online. There is no setting.
 
+## Open files and folders in a custom editor
+
+Choose your environment in **Settings → Threads → Editors → Custom editors**. Enter a name, a folder URL and an optional file URL, then choose **Add**. On mobile, go to **Settings → Threads → Custom editors** and enter all three values separated by spaces.
+
+| Editor     | Folder URL                                | File URL                                                 |
+| ---------- | ----------------------------------------- | -------------------------------------------------------- |
+| Web editor | `https://code.example.com/?folder={root}` | `https://example.com/open?folder={root}&file={filePath}` |
+| VS Code    | `vscode://file/{root}`                    | `vscode://file/{filePath}:{line}:{column}`               |
+| Obsidian   | `obsidian://open?path={root}`             | `obsidian://open?path={filePath}`                        |
+
+These are examples. You can use any editor that registers a custom URI scheme on your device, including links such as `my-ide://open?path={filePath}` or `notes:open?file={filePath}`. T3 blocks scripts, local `file:` URLs and internal browser protocols. Desktop and mobile ask before opening app links.
+
+Only add editors you trust. Opening a link shares the path with the site or app. The editor must be able to access the same paths as T3. For [Obsidian](https://help.obsidian.md/Extending+Obsidian/Obsidian+URI), use paths in a registered vault. For web editors, prefer HTTPS and keep credentials out of the URL.
+
+Use `{root}` once in the folder URL. In the file URL, use `{filePath}` once for the absolute file path and optionally include `{root}` once for the active worktree or project root. Keep the scheme and host fixed. T3 encodes paths in query parameters as a single value. In an app URI such as `my-ide://open/{filePath}`, T3 preserves the path separators.
+
+Choose the editor in **Open in** (on mobile, the thread menu). Web links open in a new tab. App links open on the device running the client. No editor CLI or SSH route is required. You need permission to operate the environment. Web and desktop remember your folder choice per environment for the Open button and favorite editor shortcut. When no native editor is available, the first custom editor is the default.
+
+To open a file at the cursor, add `{line}` and optionally `{column}` to the file URL, for example `https://example.com/open?file={filePath}&line={line}&column={column}`. Each placeholder can appear once. Both numbers start at 1. Without a cursor, the viewer uses the line requested by the file link if available. **Open with** and other actions without a position use line 1, column 1.
+
+On web and desktop, right-click a file in the file tree or a diff and choose **Open with** → your editor. Only editors with a file URL appear in this menu for files. In an open file, use the arrow beside the editor button to choose a custom editor. The button and favorite editor shortcut remember that custom editor for files in this environment. Choose a native editor from the same menu to switch back. Your custom editor choice for folders stays separate.
+
+To change a template, remove it and add its replacement. Administrators can [set defaults or lock the list](managed-policy.md#custom-editors).
+
 ## Desktop-managed SSH
 
 In the desktop app, open **Settings → Environments → Add environment → SSH** and enter a host or SSH alias (e.g. `user@example.com`). T3 Code downloads its runtime to `~/.t3/runtime` on the Linux or Apple Silicon macOS host, starts or reuses a server, and manages port forwarding automatically.
